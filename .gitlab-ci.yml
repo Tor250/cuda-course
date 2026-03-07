@@ -1,0 +1,9 @@
+# Auto-generated CI configuration
+# Includes CI from course repository: gitlab.com/course-students/hse_cuda_course
+
+include:
+  - project: 'gitlab.com/course-students/hse_cuda_course'
+    ref: main
+    file: '.gitlab-ci.yml'
+
+# Push to branch submits/{task_name} to run tests (e.g. submits/02-binary-image)
