@@ -108,6 +108,8 @@ class Database {
 
   private:
     /// Your functions here
+    int BuildDag(AstNode* node);
+    void ClearGraph();
 
     std::unordered_map<std::string, std::vector<std::string>> schema_;
     std::unordered_map<std::string, std::vector<std::vector<int>>> hostData_;
@@ -118,7 +120,13 @@ class Database {
     std::vector<ComputeNode> nodes_;
     std::vector<int *> tempBuffers_;
     std::unordered_map<int, int *> graphOutputs_;
-
+    std::string lastQuery_;
+    size_t lastNumRows_ = 0;
+    int lastRootIdx_ = -1;
+    std::vector<int*> nodeOutputs_;
+    std::vector<int> n_vals_;
+    std::vector<GpuOp> op_vals_;
+    std::vector<std::vector<void*>> kernelParamsStore_;
     cudaGraph_t graph_{};
     cudaGraphExec_t graphExec_{};
 };
