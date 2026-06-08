@@ -21,6 +21,10 @@
 
 using namespace nvinfer1;
 
+class TRTLogger : public nvinfer1::ILogger {
+    void log(Severity severity, const char* msg) noexcept override {}
+} gLogger;
+
 template <typename T> using TrtUniquePtr = std::unique_ptr<T>;
 
 struct InferenceEngine {
@@ -55,45 +59,124 @@ struct ThreadContext {
 
 TrtUniquePtr<IHostMemory> buildSerializedEngine(const std::string &onnx_file,
                                                 IBuilder *builder) {
-    (void)onnx_file;
-    (void)builder;
-    throw std::runtime_error("TODO: buildSerializedEngine (см. README)");
+    uint32_t flag = 1 << (int)NetworkDefinitionCreationFlag::kEXPLICIT_BATCH;
+    TrtUniquePtr<INetworkDefinition> network(builder->createNetworkV2(flag));
+    TrtUniquePtr<nvonnxparser::IParser> parser(nvonnxparser::createParser(*network, gLogger));
+    parser->parseFromFile(onnx_file.c_str(), (int)(ILogger::Severity::kWARNING));
+    TrtUniquePtr<IBuilderConfig> config(builder->createBuilderConfig());
+    if (builder->platformHasFastFp16()) {
+        config->setFlag(BuilderFlag::kFP16);
+    }
+    auto profile = builder->createOptimizationProfile();
+    const char* size = network->getInput(0)->getName();
+    profile->setDimensions(size, OptProfileSelector::kMIN, Dims4{1, 3, 224, 224});
+    profile->setDimensions(size, OptProfileSelector::kOPT, Dims4{8, 3, 224, 224});
+    profile->setDimensions(size, OptProfileSelector::kMAX, Dims4{16, 3, 224, 224});
+    config->addOptimizationProfile(profile);
+    IHostMemory* plan = builder->buildSerializedNetwork(*network, *config);
+    return TrtUniquePtr<IHostMemory>(plan);
 }
 
 void preprocess(const std::vector<uint8_t> &input_image,
                 std::vector<float> &output, int width, int height) {
-    (void)input_image;
-    (void)output;
-    (void)width;
-    (void)height;
-    throw std::runtime_error(
-        "TODO: preprocess — RGB HWC → NCHW float, ImageNet mean/std");
+    output.resize(3 * 224 * 224);
+    float x1 = float(width) / 224;
+    float y1 = float(height) / 224;
+    float mean[] = {0.485, 0.456, 0.406};
+    float std_dev[] = {0.229, 0.224, 0.225};
+    int stride = 224 * 224;
+    for(int y = 0; y < 224; ++y) {
+        int y2 = (y * y1);
+        if (y2 > height - 1) {
+            y2 = height - 1;
+        }
+        int src_row_offset = y2 * width * 3;
+        for (int x = 0; x < 224; ++x) {
+            int x2 = (x * x1);
+            if(x2 > width - 1) {
+                x2 = width - 1;
+            }
+            int pixel_index = src_row_offset + x2 * 3;
+            float r = input_image[pixel_index + 0];
+            float g = input_image[pixel_index + 1];
+            float b = input_image[pixel_index + 2];
+            int dst_pixel_idx = y * 224 + x;
+            output[dst_pixel_idx + 0 * stride] = ((r / 255) - mean[0]) / std_dev[0];
+            output[dst_pixel_idx + 1 * stride] = ((g / 255) - mean[1]) / std_dev[1];
+            output[dst_pixel_idx + 2 * stride] = ((b / 255) - mean[2]) / std_dev[2];
+        }
+    }
 }
 
 std::unique_ptr<InferenceEngine> loadEngine(const std::string &onnx_file) {
-    (void)onnx_file;
-    return std::make_unique<InferenceEngine>();
+    auto inf_engine = std::make_unique<InferenceEngine>();
+    std::string engine_file = "resnet50.engine";
+    std::ifstream file(engine_file, std::ios::binary);
+    if (!file.good()) {
+        TrtUniquePtr<IBuilder> builder(nvinfer1::createInferBuilder(gLogger));
+        auto serialized_model = buildSerializedEngine(onnx_file, builder.get());
+        if(!serialized_model) {
+            return inf_engine;
+        }
+        std::ofstream out_file(engine_file, std::ios::binary);
+        if (out_file.good()) {
+            out_file.write((const char*)(serialized_model->data()), serialized_model->size());
+            out_file.close();
+        }
+        inf_engine->runtime.reset(nvinfer1::createInferRuntime(gLogger));
+        inf_engine->engine.reset(inf_engine->runtime->deserializeCudaEngine(
+            serialized_model->data(), serialized_model->size()
+        ));
+    } else {
+        std::vector<char> buffer((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        file.close();
+        inf_engine->runtime.reset(nvinfer1::createInferRuntime(gLogger));
+        inf_engine->engine.reset(inf_engine->runtime->deserializeCudaEngine(buffer.data(), buffer.size()));
+    }
+
+
+    if(inf_engine->engine) {
+        inf_engine->input_name = inf_engine->engine->getIOTensorName(0);
+        inf_engine->output_name = inf_engine->engine->getIOTensorName(1);
+    }
+
+    return inf_engine;
 }
 
 std::unique_ptr<ThreadContext> createThreadContext(InferenceEngine *engine) {
     auto ctx = std::make_unique<ThreadContext>();
-    if (!engine || !engine->engine) {
-        return ctx;
-    }
-    (void)engine;
+    ctx->context.reset(engine->engine->createExecutionContext());
+    size_t max_batch = 16;
+    size_t in_sz = max_batch * 3 * 224 * 224 * sizeof(float);
+    size_t out_sz = max_batch * 1000 * sizeof(float);
+    cudaMalloc(&ctx->d_input, in_sz);
+    cudaMalloc(&ctx->d_output, out_sz);
     return ctx;
 }
 
 std::vector<std::pair<int, float>>
 inferImage(InferenceEngine *engine, ThreadContext *ctx,
            const std::vector<uint8_t> &image_data, int width, int height) {
-    (void)engine;
-    (void)ctx;
-    (void)image_data;
-    (void)width;
-    (void)height;
-    throw std::runtime_error(
-        "TODO: inferImage — preprocess → H2D → enqueueV3 → D2H → top-5");
+    std::vector<float> host_input;
+    preprocess(image_data, host_input, width, height);
+    size_t size = host_input.size() * sizeof(float);
+    cudaMemcpyAsync(ctx->d_input, host_input.data(), size, cudaMemcpyHostToDevice, ctx->stream);
+    ctx->context->setInputShape(engine->input_name.c_str(), Dims4{1, 3, 224, 224});
+    ctx->context->setTensorAddress(engine->input_name.c_str(), ctx->d_input);
+    ctx->context->setTensorAddress(engine->output_name.c_str(), ctx->d_output);
+    ctx->context->enqueueV3(ctx->stream);
+    std::vector<float> host_output(1000);
+    cudaMemcpyAsync(host_output.data(), ctx->d_output, 1000 * sizeof(float), cudaMemcpyDeviceToHost, ctx->stream);
+    cudaStreamSynchronize(ctx->stream);
+    std::vector<std::pair<int, float>> outputs(1000);
+    for (int i = 0; i < 1000; ++i) {
+        outputs[i] = {i, host_output[i]};
+    }
+    std::partial_sort(outputs.begin(), outputs.begin() + 5, outputs.end(),
+                      [](const std::pair<int, float>& a, const std::pair<int, float>& b) {
+                          return a.second > b.second;
+                      });
+    return std::vector<std::pair<int, float>>(outputs.begin(), outputs.begin() + 5);
 }
 
 class InferenceServiceImpl final
