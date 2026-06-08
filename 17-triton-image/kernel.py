@@ -12,7 +12,17 @@ def rgb_to_gray_kernel(
     stride_w,
     BLOCK_SIZE: tl.constexpr
 ):
-    # TODO: Implement the kernel
+    row = tl.program_id(axis=0)
+    col = tl.program_id(axis=1)
+    pixel_ptr = img_ptr + row * stride_h + col * stride_w
+    out_pixel_ptr = out_ptr + row * stride_h + col * stride_w
+    r = tl.load(pixel_ptr)
+    g = tl.load(pixel_ptr + 1)
+    b = tl.load(pixel_ptr + 2)
+    gray = 0.2 * r + 0.5 * g + 0.3 * b
+    tl.store(out_pixel_ptr, gray)
+    tl.store(out_pixel_ptr + 1, gray)
+    tl.store(out_pixel_ptr + 2, gray)
 
 def rgb2grey(img):
     H, W, C = img.shape
