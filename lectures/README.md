@@ -91,6 +91,17 @@
 4. deepseek mixture of experts cross GPU library - DeepEP
 5. UCCL-EP
 
+Запись: https://yadi.sk/d/KHZiZ5_iNybv2w, https://yadi.sk/d/TvnMClHHNUY6Kg
+
+## Week 10
+
+Презентация: https://docs.google.com/presentation/d/1S2_3J1-TFohAptVNOt7nQcmdJsgc2KdHkB0XUbKKJXo/edit?usp=sharing
+1. TPU v1/v4 - common design
+2. Triton
+
+Запись: https://disk.360.yandex.ru/d/liMJcKNGPr7zbA
+
+
 # Семинары
 
 ## Алгоритмы 1
